@@ -162,6 +162,7 @@ const streamPoint = table("activity_stream_point");
 const athlete = table("athlete");
 const athleteZone = table("athlete_zone");
 const athleteStats = table("athlete_stats");
+const athleteKom = table("athlete_kom");
 const gear = table("gear");
 const segment = table("segment");
 const segmentPoint = table("segment_stream_point");
@@ -428,6 +429,26 @@ export const PROJECTIONS: Projection[] = [
       {
         objects: `SELECT json_extract(body, '$.recent_run_totals') AS o FROM ${liveBodies("athlete_stats")} WHERE body IS NOT NULL`,
         known: known(athleteStats),
+      },
+    ],
+  },
+  {
+    type: "athlete_koms",
+    statements: [
+      `DELETE FROM athlete_kom`,
+      insert(
+        athleteKom,
+        `(SELECT DISTINCT ON (TRY_CAST(b->'segment'->>'id' AS BIGINT)) fetched_at, b
+          FROM (SELECT r.fetched_at, unnest(CAST(r.body AS JSON[])) AS b FROM ${current("athlete_koms")})
+          WHERE b->'segment'->>'id' IS NOT NULL
+          ORDER BY TRY_CAST(b->'segment'->>'id' AS BIGINT), TRY_CAST(b->>'elapsed_time' AS INTEGER) ASC) src`,
+      ),
+    ],
+    shapes: [
+      { objects: objects("athlete_koms", "$[*]"), known: known(effort) },
+      {
+        objects: `SELECT json_extract(o, '$.segment') AS o FROM (${objects("athlete_koms", "$[*]")})`,
+        known: known(segment),
       },
     ],
   },

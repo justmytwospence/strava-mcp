@@ -205,7 +205,8 @@ test("segment efforts and segments.json: stream-clock arithmetic, hidden and ear
     const sj = JSON.parse(readFileSync(join(exp.outDir, "segments.json"), "utf8"));
     assert.equal(sj.schema_version, 1);
     assert.equal(sj.importer, "strava-mcp-export@test");
-    assert.deepEqual(Object.keys(sj), schema.segments_keys);
+    order(Object.keys(sj), schema.segments_keys);
+    assert.equal("koms" in sj, false, "koms omitted until athlete_koms has been synced");
     for (const x of sj.segments) assert.deepEqual(Object.keys(x), schema.segment_keys);
     assert.deepEqual(
       sj.segments.filter((x: { id: string }) => Number(x.id.slice(7)) >= 7000),
@@ -218,6 +219,7 @@ test("segment efforts and segments.json: stream-clock arithmetic, hidden and ear
           start: [40.123457, -105.123456],
           end: [40.2, -105.3],
           starred: true,
+          hazardous: false,
           from: "strava",
           created_from: null,
         },
@@ -229,6 +231,7 @@ test("segment efforts and segments.json: stream-clock arithmetic, hidden and ear
           start: [40.123457, -105.123456],
           end: [40.2, -105.3],
           starred: false,
+          hazardous: false,
           from: "strava",
           created_from: null,
         },
@@ -240,6 +243,7 @@ test("segment efforts and segments.json: stream-clock arithmetic, hidden and ear
           start: null,
           end: null,
           starred: false,
+          hazardous: false,
           from: "strava",
           created_from: null,
         },
@@ -424,3 +428,89 @@ test("a weather limit or failure does not fail the export, and a daily limit pau
     await boom.run(path);
     for (const e of manifestOf(boom).activities) assert.equal(e.weather, null);
   }));
+
+test("export carries gear, segment honours (kom_rank, local_legend), hazardous and koms", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "strava-canon-honours-"));
+  const db = await Database.open({ path: join(dir, "strava.duckdb"), snapshotDir: join(dir, "snapshot") });
+  try {
+    for (const f of fixtures) await db.transaction((tx) => land(tx, f.type, f.key, JSON.stringify(f.body)));
+    const detail = structuredClone(fixtures.find((f) => f.type === "activity_detail" && f.key === "1001")!.body) as {
+      start_date: string;
+      gear_id?: string;
+      gear?: { id: string; name: string };
+      segment_efforts: Array<Record<string, unknown>>;
+    };
+    const t = Date.parse(detail.start_date);
+    const at = (s: number) => new Date(t + s * 1000).toISOString().replace(".000Z", "Z");
+    detail.gear_id = "g42";
+    detail.gear = { id: "g42", name: "Pegasus 41" };
+    detail.segment_efforts = [
+      {
+        ...detail.segment_efforts[0],
+        id: 9101,
+        start_date: at(60),
+        elapsed_time: 30,
+        pr_rank: 1,
+        kom_rank: 2,
+        achievements: [{ type_id: 7, type: "segment_effort_count_leader", rank: 1 }],
+        segment: { id: 7101, name: "Fast Climb", activity_type: "Run", distance: 400, starred: true, hazardous: false },
+      },
+      {
+        ...detail.segment_efforts[0],
+        id: 9102,
+        start_date: at(120),
+        elapsed_time: 20,
+        kom_rank: null,
+        achievements: [],
+        segment: {
+          id: 7102,
+          name: "Sketchy Descent",
+          activity_type: "Run",
+          distance: 300,
+          starred: false,
+          hazardous: true,
+        },
+      },
+    ];
+    await db.transaction((tx) => land(tx, "activity_detail", "1001", JSON.stringify(detail)));
+    await db.transaction((tx) => land(tx, "gear", "g42", JSON.stringify({ id: "g42", name: "Pegasus 41" })));
+    await db.transaction((tx) => land(tx, "activity_streams", "1001", streams(20)));
+    await db.transaction((tx) =>
+      land(
+        tx,
+        "athlete_koms",
+        "self",
+        JSON.stringify([{ id: 9101, name: "Fast Climb", activity: { id: 1001 }, segment: { id: 7101 } }]),
+      ),
+    );
+    const pub = new SnapshotPublisher(db);
+    await pub.publish();
+    const exp = new CanonicalExporter(join(dir, "export", "canonical-v1"), "strava-mcp-export@test");
+    await exp.run(pub.path);
+    const m = JSON.parse(readFileSync(exp.manifestPath, "utf8"));
+    const a = m.activities.find((x: { id: string }) => x.id === "strava:1001");
+    assert.deepEqual(a.gear, { id: "g42", name: "Pegasus 41" });
+    assert.deepEqual(a.segment_efforts, [
+      {
+        segment: "strava:7101",
+        t0: 50,
+        t1: 80,
+        from: "strava",
+        src: "strava:1001",
+        pr_rank: 1,
+        kom_rank: 2,
+        local_legend: true,
+      },
+      { segment: "strava:7102", t0: 110, t1: 130, from: "strava", src: "strava:1001" },
+    ]);
+    const sj = JSON.parse(readFileSync(join(exp.outDir, "segments.json"), "utf8"));
+    assert.deepEqual(sj.koms, ["strava:7101"]);
+    const s1 = sj.segments.find((x: { id: string }) => x.id === "strava:7101");
+    const s2 = sj.segments.find((x: { id: string }) => x.id === "strava:7102");
+    assert.equal(s1.hazardous, false);
+    assert.equal(s2.hazardous, true);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

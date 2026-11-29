@@ -139,6 +139,42 @@ describe("landing", () => {
     await db.transaction((tx) => land(tx, "athlete_stats", "self", JSON.stringify(next)));
     assert.equal(await count("athlete_stats"), 18);
   });
+
+  test("athlete_koms projects current KOMs and drops lost ones with zero drift", async () => {
+    const koms = [
+      {
+        id: 80001,
+        name: "Hill Climb",
+        activity: { id: 1001 },
+        athlete: { id: 42 },
+        elapsed_time: 120,
+        moving_time: 120,
+        start_date: "2026-01-01T10:00:00Z",
+        start_date_local: "2026-01-01T03:00:00Z",
+        distance: 800,
+        kom_rank: 1,
+        segment: { id: 7001, name: "Hill Climb", activity_type: "Run", distance: 800 },
+      },
+      {
+        id: 80002,
+        name: "Flat Sprint",
+        activity: { id: 1005 },
+        athlete: { id: 42 },
+        elapsed_time: 45,
+        moving_time: 45,
+        start_date: "2026-01-02T10:00:00Z",
+        start_date_local: "2026-01-02T03:00:00Z",
+        distance: 400,
+        kom_rank: 1,
+        segment: { id: 7002, name: "Flat Sprint", activity_type: "Ride", distance: 400 },
+      },
+    ];
+    await db.transaction((tx) => land(tx, "athlete_koms", "self", JSON.stringify(koms)));
+    assert.equal(await count("athlete_kom"), 2);
+    assert.deepEqual(await db.write((tx) => drift(tx)), []);
+    await db.transaction((tx) => land(tx, "athlete_koms", "self", JSON.stringify([koms[0]])));
+    assert.equal(await count("athlete_kom"), 1);
+  });
 });
 
 describe("planner", () => {

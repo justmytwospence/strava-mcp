@@ -68,6 +68,7 @@ const PERIODIC: Array<{ kind: string; every: number; priority: number }> = [
   { kind: "athlete", every: 6 * HOUR, priority: 15 },
   { kind: "athlete_stats", every: 6 * HOUR, priority: 15 },
   { kind: "athlete_zones", every: DAY, priority: 15 },
+  { kind: "athlete_koms", every: DAY, priority: 15 },
   { kind: "list_window", every: DAY, priority: 15 },
   { kind: "starred_segments", every: DAY, priority: 15 },
   // See routesInterval(): the interval is read from the environment at schedule time.
@@ -262,6 +263,7 @@ export class SyncEngine {
       case "athlete":
       case "athlete_zones":
       case "athlete_stats":
+      case "athlete_koms":
       case "starred_segments":
       case "routes":
       case "clubs": {
@@ -269,6 +271,7 @@ export class SyncEngine {
           athlete: () => f.athlete(o),
           athlete_zones: () => f.athleteZones(o),
           athlete_stats: () => f.athleteStats(o),
+          athlete_koms: () => f.athleteKoms(o),
           starred_segments: () => f.starredSegments(o),
           routes: () => f.routes(o),
           clubs: () => f.clubs(o),

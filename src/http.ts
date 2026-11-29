@@ -88,7 +88,9 @@ export function createHttpApp(o: HttpOptions): Hono {
   app.get(`${EXPORT_PREFIX}auth`, async (c) => {
     if (!o.exportToken || !o.exporter) return c.text(exportOff(), 404);
     try {
-      return c.json(await exportAuth.metadata(exportBase(c)), 200, { "cache-control": "no-store" });
+      return c.json(await exportAuth.metadata(exportBase(c), c.req.query("client_id")), 200, {
+        "cache-control": "no-store",
+      });
     } catch {
       return c.text("The identity provider could not be reached", 502);
     }

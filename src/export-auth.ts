@@ -8,6 +8,11 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import { createRemoteJWKSet, type JWTVerifyGetKey, jwtVerify } from "jose";
 
 export const CLIENT_ID = "effortcurve";
+/** Browser apps that may sign in: client id -> [title, what it reads]. */
+export const CLIENTS: Record<string, [string, string]> = {
+  effortcurve: ["Effort Curve", "your activities"],
+  groundcover: ["GroundCover", "your activities"],
+};
 const CODE_TTL = 120;
 const ACCESS_TTL = 3600;
 const REFRESH_TTL = 90 * 86400;
@@ -40,18 +45,24 @@ const htmlHeaders = (origin: string) => ({
 
 export class ExportAuth {
   readonly mode: "oidc" | "builtin";
+  private readonly clientIds: string[];
   private disc: { until: number; doc: Record<string, string> } | null = null;
   private jwks: JWTVerifyGetKey | null;
   private readonly now: () => number;
 
   constructor(private readonly o: ExportAuthOptions) {
     this.mode = o.oidcIssuer ? "oidc" : "builtin";
+    const parsed = (o.oidcClientId ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    this.clientIds = parsed.length ? parsed : [CLIENT_ID];
     this.now = o.now ?? (() => Date.now() / 1000);
     this.jwks = o.jwks ?? null;
   }
 
   private get clientId(): string {
-    return this.o.oidcClientId || CLIENT_ID;
+    return this.clientIds[0] ?? CLIENT_ID;
   }
 
   private key(): Buffer {
@@ -103,24 +114,26 @@ export class ExportAuth {
     return doc;
   }
 
-  async metadata(base: string): Promise<Record<string, string>> {
+  async metadata(base: string, requestedClientId?: string): Promise<Record<string, string>> {
     if (this.mode === "oidc") {
       const d = await this.discovery();
+      const cid = requestedClientId && this.clientIds.includes(requestedClientId) ? requestedClientId : this.clientId;
       return {
         mode: "oidc",
         issuer: this.o.oidcIssuer!,
         authorization_endpoint: d.authorization_endpoint!,
         token_endpoint: d.token_endpoint!,
-        client_id: this.clientId,
+        client_id: cid,
         scope: "openid offline_access",
       };
     }
+    const cid = requestedClientId && requestedClientId in CLIENTS ? requestedClientId : CLIENT_ID;
     return {
       mode: "builtin",
       issuer: `${base}/oauth`,
       authorization_endpoint: `${base}/oauth/authorize`,
       token_endpoint: `${base}/oauth/token`,
-      client_id: CLIENT_ID,
+      client_id: cid,
       scope: "export",
     };
   }
@@ -141,7 +154,10 @@ export class ExportAuth {
           issuer: this.o.oidcIssuer,
           algorithms: ["RS256", "ES256", "EdDSA"],
         });
-        return payload.client_id === this.clientId || payload.azp === this.clientId;
+        return (
+          (typeof payload.client_id === "string" && this.clientIds.includes(payload.client_id)) ||
+          (typeof payload.azp === "string" && this.clientIds.includes(payload.azp))
+        );
       } catch {
         return false;
       }
@@ -150,6 +166,7 @@ export class ExportAuth {
   }
 
   private page(p: Record<string, string>, error = "", status = 200): Response {
+    const [title, noun] = CLIENTS[p.client_id ?? ""] ?? CLIENTS[CLIENT_ID]!;
     const u = new URL(p.redirect_uri!);
     const hidden = Object.entries(p)
       .map(([k, v]) => `<input type="hidden" name="${k}" value="${esc(v)}">`)
@@ -157,7 +174,7 @@ export class ExportAuth {
     const err = error ? `<p class="e">${esc(error)}</p>` : "";
     const body = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in</title>
 <style>body{font:16px system-ui;max-width:26rem;margin:12vh auto;padding:0 1rem}input[type=password]{width:100%;padding:.5rem;margin:.5rem 0}button{padding:.5rem 1rem;margin-right:.5rem}.e{color:#b00020}</style>
-<h1>Effort Curve</h1><p><strong>${esc(u.origin)}</strong> wants to read your activities from this server.</p>${err}
+<h1>${esc(title)}</h1><p><strong>${esc(u.origin)}</strong> wants to read ${esc(noun)} from this server.</p>${err}
 <form method="post">${hidden}<label>Export token<input type="password" name="token" autocomplete="off" autofocus></label>
 <button name="action" value="approve">Approve</button><button name="action" value="deny">Deny</button></form>`;
     return new Response(body, { status, headers: htmlHeaders(u.origin) });
@@ -189,7 +206,7 @@ export class ExportAuth {
     }
     if (
       p.response_type !== "code" ||
-      p.client_id !== CLIENT_ID ||
+      !(p.client_id! in CLIENTS) ||
       p.code_challenge_method !== "S256" ||
       !p.code_challenge ||
       !p.state

@@ -9,7 +9,7 @@
  * must commit in steps is a resumable function instead (see Migration).
  */
 import type { Tx } from "./database.js";
-import { commentSql, createTableSql, TABLES, tableDdl } from "./tables.js";
+import { commentSql, createTableSql, TABLES, table, tableDdl } from "./tables.js";
 
 export type MigrationStep = string | ((tx: Tx) => Promise<void>);
 
@@ -127,7 +127,7 @@ const RAW_PAYLOAD_V2 = `(
 
 const rawPayloadComments: string[] = [
   `COMMENT ON TABLE raw_payload IS 'Every distinct payload Strava returned, exactly as received (the source of truth; typed tables are rebuilt from it). A new row is added only when the content changes, so this is also the edit history of each object. Bodies over ${BLOB_CHUNK_BYTES} bytes are stored in raw_blob; read raw_current for the body of any payload.'`,
-  `COMMENT ON COLUMN raw_payload.object_type IS 'Kind of payload: activity_summary, activity_detail, activity_streams, activity_zones, activity_kudos, activity_comments, activity_photos, athlete, athlete_zones, athlete_stats, gear, segment, segment_starred, segment_streams, segment_effort, segment_effort_streams, route_list, route, route_streams, route_gpx, route_tcx, club_list, club.'`,
+  `COMMENT ON COLUMN raw_payload.object_type IS 'Kind of payload: activity_summary, activity_detail, activity_streams, activity_zones, activity_kudos, activity_comments, activity_photos, athlete, athlete_zones, athlete_stats, athlete_koms, gear, segment, segment_starred, segment_streams, segment_effort, segment_effort_streams, route_list, route, route_streams, route_gpx, route_tcx, club_list, club.'`,
   `COMMENT ON COLUMN raw_payload.object_key IS 'Id of the object (activity id, segment id, ...; self for singletons).'`,
   `COMMENT ON COLUMN raw_payload.content_hash IS 'SHA-256 of the response body.'`,
   `COMMENT ON COLUMN raw_payload.fetched_at IS 'When this version was first fetched.'`,
@@ -251,4 +251,5 @@ export const MIGRATIONS: Migration[] = [
   [...core, ...TABLES.flatMap(tableDdl)],
   { resumable: moveLargePayloads },
   [dropPointTableKeys],
+  [...tableDdl(table("athlete_kom"))],
 ];

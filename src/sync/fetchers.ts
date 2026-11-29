@@ -183,6 +183,11 @@ export class Fetchers {
     return this.one("athlete_stats", "self", `/athletes/${id}/stats`, undefined, opts);
   }
 
+  async athleteKoms(opts: FetchOptions) {
+    const id = await this.athleteId(opts);
+    return this.list("athlete_koms", `/athletes/${id}/koms`, {}, opts);
+  }
+
   /**
    * List activities (newest first), landing each summary. With `complete`, the caller
    * asked for the whole history, so activities missing from it are marked deleted.

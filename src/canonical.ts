@@ -107,6 +107,23 @@ interface SegmentEffort {
   from: "strava";
   src: string;
   pr_rank?: number;
+  kom_rank?: number;
+  local_legend?: boolean;
+}
+
+const LOCAL_LEGEND = "segment_effort_count_leader";
+
+function hasLocalLegend(raw: unknown): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return (
+      Array.isArray(parsed) &&
+      parsed.some((x) => x && typeof x === "object" && (x as { type?: unknown }).type === LOCAL_LEGEND)
+    );
+  } catch {
+    return false;
+  }
 }
 
 interface Entry {
@@ -214,6 +231,7 @@ export class CanonicalExporter {
     let acts: Array<Record<string, string | number | boolean | null>>;
     let effortRows: Array<Record<string, string | number | null>> = [];
     let segmentRows: Array<Record<string, string | number | boolean | number[] | null>> = [];
+    let koms: string[] | undefined;
     const previous = new Map<string, Entry>();
     try {
       await con.run(`SET memory_limit = '${this.opts.memoryLimit}'`);
@@ -228,10 +246,12 @@ export class CanonicalExporter {
         SELECT a.id::VARCHAR AS id, st.n::INTEGER AS n, st.t0::BIGINT AS t0,
                st.records || '|strava-api/' || a.id || '-' || left(coalesce(r.content_hash, ''), 12) AS fingerprint,
                epoch_ms(a.start_date)::BIGINT AS start_ms, a.utc_offset, a.sport_type, a.type, a.name, a.device_name,
-               coalesce(a.trainer, false) AS trainer, a.workout_type
+               coalesce(a.trainer, false) AS trainer, a.workout_type,
+               a.gear_id, coalesce(g.name, a.gear_summary->>'name') AS gear_name
         FROM s.activity a
         JOIN st ON st.activity_id = a.id
         JOIN s.raw_latest r ON r.object_type = 'activity_streams' AND r.object_key = a.id::VARCHAR AND r.status = 'ok'
+        LEFT JOIN s.gear g ON g.id = a.gear_id
         WHERE a.deleted_at IS NULL AND NOT coalesce(a.manual, false) AND st.n > 0
         ORDER BY a.start_date, a.id`);
       const exported = new Set(acts.map((a) => String(a.id)));
@@ -239,7 +259,8 @@ export class CanonicalExporter {
         await rows<Record<string, string | number | null>>(`
         WITH st AS (SELECT activity_id, min(time) AS t0 FROM s.activity_stream_point WHERE time IS NOT NULL GROUP BY 1)
         SELECT e.activity_id::VARCHAR AS id, e.segment_id::VARCHAR AS seg, e.name,
-               (epoch(e.start_date) - epoch(a.start_date) - st.t0)::BIGINT AS t0, e.elapsed_time::BIGINT AS et, e.pr_rank
+               (epoch(e.start_date) - epoch(a.start_date) - st.t0)::BIGINT AS t0, e.elapsed_time::BIGINT AS et,
+               e.pr_rank, e.kom_rank::INTEGER AS kom_rank, e.achievements::VARCHAR AS achievements
         FROM s.activity_segment_effort e JOIN s.activity a ON a.id = e.activity_id JOIN st ON st.activity_id = e.activity_id
         WHERE NOT coalesce(e.hidden, false) AND e.elapsed_time > 0 AND e.segment_id IS NOT NULL
         ORDER BY 1, 4, 2`)
@@ -248,8 +269,22 @@ export class CanonicalExporter {
       if (segIds.length > 0) {
         segmentRows = await rows(`
           SELECT id::VARCHAR AS id, name, activity_type, distance::DOUBLE AS distance, start_latlng::DOUBLE[] AS start_latlng,
-                 end_latlng::DOUBLE[] AS end_latlng, coalesce(starred, false) AS starred
+                 end_latlng::DOUBLE[] AS end_latlng, coalesce(starred, false) AS starred,
+                 coalesce(hazardous, false) AS hazardous
           FROM s.segment WHERE id IN (${segIds.map((i) => `${i}::BIGINT`).join(", ")})`);
+      }
+      try {
+        const hasKoms = await rows<{ ok: number }>(
+          "SELECT 1 AS ok FROM s.raw_latest WHERE object_type = 'athlete_koms' AND status = 'ok' LIMIT 1",
+        );
+        if (hasKoms.length > 0) {
+          const komRows = await rows<{ id: string }>(
+            "SELECT segment_id::VARCHAR AS id FROM s.athlete_kom ORDER BY segment_id",
+          );
+          koms = komRows.map((k) => `strava:${k.id}`);
+        }
+      } catch {
+        // Snapshots built before migration 4 have no athlete_kom table.
       }
       if (existsSync(this.manifestPath)) {
         for (const e of JSON.parse(readFileSync(this.manifestPath, "utf8")).activities as Entry[])
@@ -301,6 +336,8 @@ export class CanonicalExporter {
     for (const e of effortRows) {
       const t0 = Number(e.t0);
       const list = efforts.get(String(e.id)) ?? [];
+      const komRank = e.kom_rank != null ? Number(e.kom_rank) : 0;
+      const localLegend = hasLocalLegend(e.achievements);
       list.push({
         segment: `strava:${e.seg}`,
         t0,
@@ -308,6 +345,8 @@ export class CanonicalExporter {
         from: "strava",
         src: `strava:${e.id}`,
         ...(e.pr_rank != null ? { pr_rank: Number(e.pr_rank) } : {}),
+        ...(Number.isInteger(komRank) && komRank >= 1 && komRank <= 10 ? { kom_rank: komRank } : {}),
+        ...(localLegend ? { local_legend: true } : {}),
       });
       efforts.set(String(e.id), list);
     }
@@ -333,6 +372,7 @@ export class CanonicalExporter {
         tags: tagsOf(a.workout_type),
         weather: weathers.get(`strava:${id}`) ?? null,
         segment_efforts: efforts.get(id) ?? [],
+        gear: a.gear_id ? { id: String(a.gear_id), name: String(a.gear_name ?? a.gear_id) } : null,
         n: Number(a.n),
         sha256: hashes.get(id) ?? old?.sha256 ?? sha256(join(activitiesDir, `strava-${id}.parquet`)),
         fingerprint: String(a.fingerprint),
@@ -365,6 +405,7 @@ export class CanonicalExporter {
           start: latlng(r?.start_latlng),
           end: latlng(r?.end_latlng),
           starred: r ? Boolean(r.starred) : false,
+          hazardous: r ? Boolean(r.hazardous) : false,
           from: "strava",
           created_from: null,
         };
@@ -372,7 +413,17 @@ export class CanonicalExporter {
     const tmpSegments = join(this.outDir, "segments.json.tmp");
     writeFileSync(
       tmpSegments,
-      JSON.stringify({ schema_version: 1, importer: this.importer, generated_at: now, segments }, null, 1),
+      JSON.stringify(
+        {
+          schema_version: 1,
+          importer: this.importer,
+          generated_at: now,
+          segments,
+          ...(koms !== undefined ? { koms } : {}),
+        },
+        null,
+        1,
+      ),
     );
     renameSync(tmpSegments, join(this.outDir, "segments.json"));
     const keep = new Set(entries.map((e) => e.file.slice("activities/".length)));

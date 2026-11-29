@@ -196,3 +196,50 @@ test("OIDC mode accepts the provider's tokens for the effortcurve client only", 
     done();
   }
 });
+
+test("multi-client support: groundcover in built-in and OIDC modes without changing effortcurve", async () => {
+  const { privateKey, publicKey } = await generateKeyPair("RS256");
+  const iss = "https://auth.example.com";
+  const jwks: JWTVerifyGetKey = async () => publicKey;
+
+  const builtin = new ExportAuth({ exportToken: "tok", corsOrigins: [ORIGIN], noDelay: true });
+  const b = await setup(builtin);
+  try {
+    const m = (await (await b.app.request(`${BASE}/auth?client_id=groundcover`)).json()) as Record<string, string>;
+    assert.equal(m.client_id, "groundcover");
+    const page = await b.app.request(
+      `${BASE}/oauth/authorize?${new URLSearchParams({ ...query(), client_id: "groundcover" })}`,
+    );
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<h1>GroundCover<\/h1>/);
+  } finally {
+    b.done();
+  }
+
+  const oidc = new ExportAuth({
+    exportToken: "tok",
+    corsOrigins: [ORIGIN],
+    oidcIssuer: iss,
+    oidcClientId: "effortcurve,groundcover",
+    fetchJson: async () => ({
+      authorization_endpoint: `${iss}/authorize`,
+      token_endpoint: `${iss}/api/oidc/token`,
+      jwks_uri: `${iss}/jwks`,
+    }),
+    jwks,
+  });
+  const o = await setup(oidc);
+  try {
+    const mint = (claims: Record<string, unknown>) =>
+      new SignJWT(claims).setProtectedHeader({ alg: "RS256" }).setIssuer(iss).setExpirationTime("10m").sign(privateKey);
+    assert.equal((await manifest(o.app, await mint({ client_id: "effortcurve" }))).status, 200);
+    assert.equal((await manifest(o.app, await mint({ client_id: "groundcover" }))).status, 200);
+    assert.equal((await manifest(o.app, await mint({ client_id: "other" }))).status, 401);
+    const mDefault = (await (await o.app.request(`${BASE}/auth`)).json()) as Record<string, string>;
+    const mGc = (await (await o.app.request(`${BASE}/auth?client_id=groundcover`)).json()) as Record<string, string>;
+    assert.equal(mDefault.client_id, "effortcurve");
+    assert.equal(mGc.client_id, "groundcover");
+  } finally {
+    o.done();
+  }
+});

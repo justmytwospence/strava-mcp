@@ -648,6 +648,21 @@ export const TABLES: Table[] = [
     ],
   },
   {
+    name: "athlete_kom",
+    comment: "Segments the authenticated athlete currently leads overall (GET /athletes/{id}/koms).",
+    primaryKey: ["segment_id"],
+    columns: [
+      expr("segment_id", "BIGINT", "Segment id.", "TRY_CAST(b->'segment'->>'id' AS BIGINT)", "segment"),
+      col("effort_id", "BIGINT", "Segment effort id that holds the KOM/QOM/CR.", "id"),
+      expr("activity_id", "BIGINT", "Activity id.", "TRY_CAST(b->'activity'->>'id' AS BIGINT)", "activity"),
+      col("name", "VARCHAR", "Segment name at the time of the effort."),
+      col("start_date", "TIMESTAMPTZ", "Effort start (UTC)."),
+      col("elapsed_time", "INTEGER", "Elapsed time in seconds."),
+      col("distance", "DOUBLE", "Distance in meters."),
+      fetchedAt,
+    ],
+  },
+  {
     name: "gear",
     comment: "Bikes and shoes, including retired ones referenced by activities.",
     primaryKey: ["id"],

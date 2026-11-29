@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [4.13.0] - 2026-11-28
+
+### Added
+
+- Mirror currently held segment KOMs (`GET /athletes/{id}/koms`) daily into the new `athlete_kom` table.
+- Canonical export carries optional `gear` (`{id, name}` or `null`) on manifest entries, `kom_rank` and `local_legend` on `segment_efforts`, `hazardous` on `segments.json` entries, and `koms` (`strava:<id>[]`) on `segments.json` once synced.
+- `ExportAuth` supports the `groundcover` client alongside `effortcurve` (built-in approval page and comma-separated `EXPORT_OIDC_CLIENT_ID`).
+
 ## [4.12.0] - 2026-11-21
 
 ### Changed
