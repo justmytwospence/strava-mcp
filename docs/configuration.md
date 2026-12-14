@@ -39,8 +39,26 @@ Everything is an environment variable. With Compose they come from `.env` (copy 
 | `STRAVA_SNAPSHOT_DIR` | `snapshot/` next to the mirror | Where the snapshot is published. |
 | `STRAVA_WEBHOOK_URL` | unset | Public HTTPS URL for Strava's push events, with a secret path (`https://strava.example.com/webhook/<random>`). The server registers the subscription itself. Unset: the activity list is polled every 15 minutes. See [How sync works](sync.md#webhook). |
 | `STRAVA_SYNC` | `on` | `off` disables the background sync and the snapshot timer: tools answer from the mirror and fetch what they are asked for. |
+| `STRAVA_VERTMILL_DIR` | unset | Private absolute directory for the optional internal VertMill job. Requires HTTP transport and background sync. See [VertMill](#vertmill). |
+| `STRAVA_VERTMILL_LEGACY_ATHLETE_ID` | unset | Explicit expected athlete ID for older token files without recorded athlete or scope metadata. The athlete is checked live; Strava enforces actual scopes. |
 | `STRAVA_ROUTES_INTERVAL_MINUTES` | `60` | How often the route list (and so each route's starred flag, for which Strava sends no event) is refreshed, in minutes; `5` at the lowest. Each refresh costs one or two reads. Lower it when something consumes the starred flag promptly, such as [garmin-mcp's course cleanup](integrations/garmin-mcp.md). |
 | `STRAVA_DB_PATH` | `/data/strava.duckdb` in the image, `./state/strava.duckdb` otherwise | The mirror file. Mount a volume. |
+
+### VertMill
+
+The integration is off by default and adds no MCP tools or HTTP routes. Strava's API policy restricts third-party MCP servers and certain data processing; enabling this feature does not establish Strava's authorization. The job uses the application's existing OAuth connection; it does not take another token. Older token files without athlete or scope metadata require an explicit `STRAVA_VERTMILL_LEGACY_ATHLETE_ID`; the service verifies the athlete live, while Strava enforces the actual read and write scopes. Explicitly mismatched stored metadata is never overridden.
+
+`STRAVA_VERTMILL_DIR` must be a real, absolute directory owned by the service user, mode `0700`. Keep it outside Git and do not share it among service processes. The network-isolated Garmin evidence exporter writes `evidence.json`; the operator manages `control.json`. Both files must be owner-only (`0600`). Set `athleteId` to the expected numeric Strava athlete ID and `sinceUtc` to an explicit UTC timestamp. For writes, the cutoff must not precede ledger initialization. Keep `ledger.json` and `binding.key` private and intact across restarts; never reset them to retry an activity.
+
+| `mode` | Behavior |
+|---|---|
+| `off` | Makes no Strava requests. Replace `control.json` atomically with this mode to pause the job, or unset `STRAVA_VERTMILL_DIR` and restart the service. A request already sent cannot be undone automatically. |
+| `observe` | Initializes the ledger and checks eligibility with fresh reads; never edits an activity. |
+| `next` | Set `untilUtc` to an explicit UTC time no more than 48 hours after `sinceUtc`. Selects the oldest qualifying future Watch App workout and permits one guarded correction. It does not automatically enable recurring sync. |
+| `canary` | Requires `garminId`, the single numeric Garmin activity ID authorized for correction. It clears only the trainer flag after confirming the existing Strava activity already has the matching altitude stream and no map data. An uncertain write is verified with reads only, never retried. |
+| `sync` | Requires `garminId` to name the verified canary. Set this mode only after confirming the activity has no map and the gain appears in the owner's **Progress → All Sports → Elevation**. Only newer eligible activities can be corrected. |
+
+Keep ordinary Garmin-to-Strava sync enabled. The job cannot add missing altitude or guarantee All Sports credit. It does not upload or replace activities.
 
 ## Resources
 

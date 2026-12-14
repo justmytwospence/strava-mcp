@@ -9,7 +9,7 @@
 import type { Database } from "./db/database.js";
 import { land } from "./db/raw.js";
 import { StravaApiError } from "./errors.js";
-import { RateLimitWaitError, requestRaw, safeJsonParse } from "./strava-client.js";
+import { RateLimitWaitError, type RequestOptions, requestRaw, safeJsonParse } from "./strava-client.js";
 import type { SyncEngine } from "./sync/engine.js";
 import type { FetchOptions, FetchResult } from "./sync/fetchers.js";
 import { DAY, HOUR, MINUTE, SECOND } from "./time.js";
@@ -341,8 +341,9 @@ export class Mirror {
     path: string,
     body: Record<string, unknown> | FormData,
     landAs?: { type: string; key?: (parsed: Record<string, unknown>) => string },
+    options: Pick<RequestOptions, "priority" | "maxWaitMs" | "retry401" | "timeoutMs"> = {},
   ): Promise<unknown> {
-    const { text, contentType } = await requestRaw(method, path, { body, ...this.opts });
+    const { text, contentType } = await requestRaw(method, path, { ...this.opts, ...options, body });
     const parsed = contentType.includes("application/json") ? (safeJsonParse(text) as Record<string, unknown>) : text;
     if (landAs && typeof parsed === "object" && parsed !== null) {
       const key = landAs.key ? landAs.key(parsed) : String(parsed.id);

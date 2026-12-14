@@ -28,6 +28,7 @@ import { SnapshotPublisher } from "./snapshot.js";
 import { limiter } from "./strava-client.js";
 import { SyncEngine } from "./sync/engine.js";
 import type { Usage } from "./sync/rate-limit.js";
+import { startVertMill } from "./vertmill/job.js";
 import { StravaWebhook } from "./webhook.js";
 
 // `auth` runs the one-time authorization instead of the server (docker compose run ... auth).
@@ -111,7 +112,10 @@ const snapshot = new SnapshotPublisher(
   exporter ? (p) => exporter.run(p).then(() => undefined) : undefined,
 );
 const engine = new SyncEngine(db, { onChange: () => snapshot.markDirty() });
-setMirror(new Mirror(db, engine));
+const mirror = new Mirror(db, engine);
+setMirror(mirror);
+let vertMill: ReturnType<typeof startVertMill> | undefined;
+let closing = false;
 
 // Push subscription: needs the public callback URL (with a secret path) and HTTP transport.
 const webhookUrl = process.env.STRAVA_WEBHOOK_URL ?? "";
@@ -182,9 +186,16 @@ if (transport === "stdio") {
   const httpServer = serve({ fetch: app.fetch, port, hostname: "0.0.0.0" }, (info) => {
     console.error(`${SERVER_NAME} ${VERSION} listening on http://0.0.0.0:${info.port}/mcp (${status})`);
     // Registration makes Strava call the callback, so it waits for the listener.
-    if (webhook && syncEnabled) webhook.start();
+    if (closing || !syncEnabled) return;
+    webhook?.start();
+    if (process.env.STRAVA_VERTMILL_DIR) {
+      vertMill = startVertMill(mirror, () => snapshot.markDirty(), process.env);
+    }
   });
   const shutdown = async () => {
+    if (closing) return;
+    closing = true;
+    await vertMill?.stop();
     await handler.close();
     await closeMirror();
     httpServer.close(() => process.exit(0));

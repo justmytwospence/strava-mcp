@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DEFAULT_TOKEN_FILE, STRAVA_API_BASE, STRAVA_TOKEN_URL } from "./constants.js";
 import { StravaApiError } from "./errors.js";
 import { type Priority, RateLimiter } from "./sync/rate-limit.js";
@@ -81,6 +82,37 @@ if (stored) {
   accessToken = stored.access_token;
 }
 
+// readTokenFile omits falsy metadata; retain explicit empty or malformed values so
+// they cannot be mistaken for missing legacy metadata.
+const grantMetadata: { athlete_id?: unknown; scope?: unknown } | null = (() => {
+  if (!stored) return null;
+  try {
+    return JSON.parse(readFileSync(tokenFile, "utf8")) as { athlete_id?: unknown; scope?: unknown };
+  } catch {
+    return { athlete_id: null, scope: null };
+  }
+})();
+
+function vertMillGrantMode(athleteId: number): "complete" | "legacy" | null {
+  if (!Number.isSafeInteger(athleteId) || athleteId <= 0) return null;
+  if (grantMetadata?.athlete_id !== undefined && grantMetadata.athlete_id !== athleteId) return null;
+  if (grantMetadata?.scope !== undefined) {
+    if (typeof grantMetadata.scope !== "string") return null;
+    const scopes = grantMetadata.scope.split(",").map((scope) => scope.trim());
+    if (!scopes.includes("activity:read_all") || !scopes.includes("activity:write")) return null;
+  }
+  if (grantMetadata?.athlete_id === athleteId && grantMetadata.scope !== undefined) return "complete";
+  return process.env.STRAVA_VERTMILL_LEGACY_ATHLETE_ID === String(athleteId) && hasRefreshToken() ? "legacy" : null;
+}
+
+export function hasVertMillGrant(athleteId: number): boolean {
+  return vertMillGrantMode(athleteId) !== null;
+}
+
+export function hasVertMillLegacyGrant(athleteId: number): boolean {
+  return vertMillGrantMode(athleteId) === "legacy";
+}
+
 /** Whether a refresh token is available from the environment or the token file. */
 export function hasRefreshToken(): boolean {
   return refreshToken !== "";
@@ -146,6 +178,24 @@ async function refreshAccessToken(): Promise<void> {
   }
 }
 
+async function waitForRefresh(timeoutMs?: number): Promise<void> {
+  if (timeoutMs === undefined) return refreshAccessToken();
+  const signal = AbortSignal.timeout(timeoutMs);
+  if (signal.aborted) throw new Error("refresh timed out");
+  let abort: (() => void) | undefined;
+  try {
+    await Promise.race([
+      refreshAccessToken(),
+      new Promise<never>((_, reject) => {
+        abort = () => reject(new Error("refresh timed out"));
+        signal.addEventListener("abort", abort, { once: true });
+      }),
+    ]);
+  } finally {
+    if (abort) signal.removeEventListener("abort", abort);
+  }
+}
+
 export interface RequestOptions {
   params?: Record<string, unknown>;
   body?: Record<string, unknown> | FormData;
@@ -153,6 +203,8 @@ export interface RequestOptions {
   priority?: Priority;
   /** Give up with RateLimitWaitError rather than wait longer than this. */
   maxWaitMs?: number;
+  retry401?: boolean;
+  timeoutMs?: number;
 }
 
 /** The response body as text, exactly as Strava sent it, plus its status. */
@@ -163,7 +215,7 @@ export async function requestRaw(
   retried = false,
 ): Promise<{ status: number; text: string; contentType: string }> {
   if (!accessToken) {
-    await refreshAccessToken();
+    await waitForRefresh(options.timeoutMs);
   }
   const priority = options.priority ?? "interactive";
   if (!(await limiter.acquire(priority, method, path, options.maxWaitMs))) {
@@ -195,12 +247,15 @@ export async function requestRaw(
     method,
     headers,
     body: requestBody,
+    ...(options.timeoutMs !== undefined
+      ? { signal: AbortSignal.timeout(options.timeoutMs), redirect: "error" as const }
+      : {}),
   });
   limiter.observe(method, path, res.status, res.headers, priority);
 
   // On 401, try refreshing the token once
-  if (res.status === 401 && !retried) {
-    await refreshAccessToken();
+  if (res.status === 401 && !retried && options.retry401 !== false) {
+    await waitForRefresh(options.timeoutMs);
     return requestRaw(method, path, options, true);
   }
 

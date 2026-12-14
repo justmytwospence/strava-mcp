@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- Default-off internal VertMill job that uses verified Garmin evidence and fresh Strava reads before correcting the trainer flag on a matching mapless activity. It supports a bounded next-workout canary and explicitly configured legacy OAuth metadata without sharing credentials. No new MCP tools.
+
 ## [4.13.0] - 2026-11-28
 
 ### Added
