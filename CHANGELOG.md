@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [4.14.0] - 2026-12-14
+
 ### Added
 
 - Default-off internal VertMill job that uses verified Garmin evidence and fresh Strava reads before correcting the trainer flag on a matching mapless activity. It supports a bounded next-workout canary and explicitly configured legacy OAuth metadata without sharing credentials. No new MCP tools.
@@ -210,7 +212,8 @@ A release for strangers: a self-contained Compose stack, a documentation site, a
 
 - Initial server over the Strava API: activities, athletes, segments, routes with GPX and TCX export, streams, clubs, gear, uploads; resources and prompts.
 
-[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v4.10.0...HEAD
+[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.0...HEAD
+[4.14.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.13.0...v4.14.0
 [4.12.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.11.0...v4.12.0
 [4.11.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.10.0...v4.11.0
 [4.10.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.9.0...v4.10.0
