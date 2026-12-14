@@ -42,9 +42,9 @@ function setup() {
       matches++;
       return current;
     },
-    async clearTrainer() {
+    async clearTrainer(id) {
       writes++;
-      current = { status: "already_credited", id: 10, visibility: "only_me", trainer: false };
+      current = { status: "already_credited", id, visibility: "only_me", trainer: false };
     },
   };
   const options = {
@@ -257,7 +257,7 @@ test("next reconciles after expiry and terminal failures cannot select another w
   }
 });
 
-test("observation and cutoff never authorize mutations; canary must be explicitly selected", async () => {
+test("observation and cutoff never authorize mutations; sync needs no canary", async () => {
   const h = setup();
   try {
     await h.initialize();
@@ -268,12 +268,13 @@ test("observation and cutoff never authorize mutations; canary must be explicitl
     h.control("canary", { garminId: 2 });
     await h.run(ready);
     assert.equal(h.writes, 0);
-    h.control("sync", { garminId: 1 });
-    await h.run(ready);
-    assert.equal(h.writes, 0, "sync requires a verified canary");
-    h.control("canary", { garminId: 1, sinceUtc: iso(start + 1) });
+    h.control("sync", { sinceUtc: iso(start + 1) });
     await h.run(ready);
     assert.equal(h.writes, 0, "cutoff applies to source start");
+    h.control("sync");
+    h.evidence(ready + 6 * minute);
+    await h.run(ready + 6 * minute);
+    assert.equal(h.writes, 1, "sync can correct a workout without a prior canary");
   } finally {
     h.cleanup();
   }
@@ -326,13 +327,13 @@ test("successful canary writes once, then reconciles without replay", async () =
     assert.equal(entry.status, "activity_verified");
     assert.equal(entry.binding, undefined);
 
-    h.control("sync", { garminId: 1 });
+    h.control("sync");
     const newer = ready + minute;
     const next = { ...source, garminId: 2, sha256: "b".repeat(64), startUtc: iso(newer) };
     h.evidence(newer + 20 * minute, [source, next]);
     h.setMatch({ status: "would_clear", id: 11, visibility: "only_me", trainer: true });
     await h.run(newer + 20 * minute);
-    assert.equal(h.writes, 2, "the verified canary unlocks only the newer source");
+    assert.equal(h.writes, 2, "sync corrects a distinct workout without a canary");
 
     const bounced = { ...next, garminId: 3 };
     h.evidence(newer + 26 * minute, [source, bounced]);
@@ -340,6 +341,30 @@ test("successful canary writes once, then reconciles without replay", async () =
     assert.equal(await h.run(newer + 26 * minute), "manual_review");
     assert.equal(h.matches, matches, "an already seen FIT reappearing under a new Garmin ID is not a new workout");
     assert.equal(h.writes, 2);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("sync reconciles a pending workout before correcting another and never retries the mutation", async () => {
+  const h = setup();
+  try {
+    await h.initialize();
+    h.control("sync");
+    const next = { ...source, garminId: 2, sha256: "b".repeat(64), startUtc: iso(start + 3 * minute) };
+    h.evidence(ready, [source, next]);
+    assert.equal(await h.run(ready), "pending_verify");
+    assert.equal(h.writes, 1);
+
+    h.setMatch({ status: "already_credited", id: 10, visibility: "only_me", trainer: false });
+    h.evidence(ready + 6 * minute, [source, next]);
+    assert.equal(await h.run(ready + 6 * minute), "activity_verified");
+    assert.equal(h.writes, 1, "verification does not replay the first mutation");
+
+    h.setMatch({ status: "would_clear", id: 11, visibility: "only_me", trainer: true });
+    assert.equal(await h.run(ready + 12 * minute), "pending_verify");
+    assert.equal(h.writes, 2, "the distinct second workout is corrected");
+    assert.equal(JSON.parse(readFileSync(join(h.directory, "ledger.json"), "utf8")).canaryId, undefined);
   } finally {
     h.cleanup();
   }

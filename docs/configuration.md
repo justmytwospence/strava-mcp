@@ -56,7 +56,7 @@ The integration is off by default and adds no MCP tools or HTTP routes. Strava's
 | `observe` | Initializes the ledger and checks eligibility with fresh reads; never edits an activity. |
 | `next` | Set `untilUtc` to an explicit UTC time no more than 48 hours after `sinceUtc`. Selects the oldest qualifying future Watch App workout and permits one guarded correction. It does not automatically enable recurring sync. |
 | `canary` | Requires `garminId`, the single numeric Garmin activity ID authorized for correction. It clears only the trainer flag after confirming the existing Strava activity already has the matching altitude stream and no map data. An uncertain write is verified with reads only, never retried. |
-| `sync` | Requires `garminId` to name the verified canary. Set this mode only after confirming the activity has no map and the gain appears in the owner's **Progress → All Sports → Elevation**. Only newer eligible activities can be corrected. |
+| `sync` | Keeps correcting eligible VertMill workouts starting at `sinceUtc`, with no trial expiry or canary prerequisite. Omit `garminId` and `untilUtc`. All per-activity provenance, curve, privacy and no-replay safeguards remain. |
 
 Keep ordinary Garmin-to-Strava sync enabled. The job cannot add missing altitude or guarantee All Sports credit. It does not upload or replace activities.
 

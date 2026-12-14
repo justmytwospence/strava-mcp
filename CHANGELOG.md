@@ -4,6 +4,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [4.14.1] - 2026-12-14
+
+### Fixed
+
+- Explicit VertMill sync mode runs continuously without a canary prerequisite or trial expiry, retaining all per-activity matching and no-replay safeguards.
+
 ## [4.14.0] - 2026-12-14
 
 ### Added
@@ -212,7 +218,8 @@ A release for strangers: a self-contained Compose stack, a documentation site, a
 
 - Initial server over the Strava API: activities, athletes, segments, routes with GPX and TCX export, streams, clubs, gear, uploads; resources and prompts.
 
-[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.0...HEAD
+[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.1...HEAD
+[4.14.1]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.0...v4.14.1
 [4.14.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.13.0...v4.14.0
 [4.12.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.11.0...v4.12.0
 [4.11.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.10.0...v4.11.0

@@ -192,7 +192,7 @@ function readControl(directory: string): Control | undefined {
   const ctl = controlSchema.parse(parsed);
   if (
     !Number.isFinite(Date.parse(ctl.sinceUtc)) ||
-    (ctl.mode === "canary" || ctl.mode === "sync") !== (ctl.garminId !== undefined) ||
+    (ctl.mode === "canary") !== (ctl.garminId !== undefined) ||
     (ctl.mode === "next") !== (ctl.untilUtc !== undefined) ||
     (ctl.untilUtc !== undefined &&
       (!Number.isFinite(Date.parse(ctl.untilUtc)) ||
@@ -297,10 +297,7 @@ async function run(options: Options, directory: string, client: VertMillClient, 
   }
 
   const cutoff = Date.parse(control.sinceUtc);
-  const canary = ledger.rows.find((row) => row.garminId === control.garminId);
   if (control.mode === "canary" && ledger.canaryId !== undefined && ledger.canaryId !== control.garminId) return "off";
-  if (control.mode === "sync" && (ledger.canaryId !== control.garminId || canary?.status !== "activity_verified"))
-    return "off";
   if (control.mode !== "observe" && cutoff < ledger.createdMs) return "off";
   if (control.mode === "next" && nowMs >= Date.parse(control.untilUtc as string)) return "off";
   const item = sources
@@ -317,7 +314,6 @@ async function run(options: Options, directory: string, client: VertMillClient, 
         age >= 15 * MINUTE &&
         age < DAY &&
         (control.mode !== "canary" || source.garminId === control.garminId) &&
-        (control.mode !== "sync" || (canary && start > canary.startMs)) &&
         (!prior ||
           (prior.status === "watching" && nowMs - prior.updatedMs >= (prior.attempts >= 3 ? 60 * MINUTE : TICK)))
       );
