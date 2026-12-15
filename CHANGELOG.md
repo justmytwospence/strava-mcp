@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Removed
+
+- The internal VertMill correction job and its configuration; normal Strava sync and uploads are unaffected.
+
 ## [4.14.1] - 2026-12-14
 
 ### Fixed

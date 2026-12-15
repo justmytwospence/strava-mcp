@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { DEFAULT_TOKEN_FILE, STRAVA_API_BASE, STRAVA_TOKEN_URL } from "./constants.js";
 import { StravaApiError } from "./errors.js";
 import { type Priority, RateLimiter } from "./sync/rate-limit.js";
@@ -80,37 +79,6 @@ const stored = readTokenFile(tokenFile);
 if (stored) {
   refreshToken = stored.refresh_token;
   accessToken = stored.access_token;
-}
-
-// readTokenFile omits falsy metadata; retain explicit empty or malformed values so
-// they cannot be mistaken for missing legacy metadata.
-const grantMetadata: { athlete_id?: unknown; scope?: unknown } | null = (() => {
-  if (!stored) return null;
-  try {
-    return JSON.parse(readFileSync(tokenFile, "utf8")) as { athlete_id?: unknown; scope?: unknown };
-  } catch {
-    return { athlete_id: null, scope: null };
-  }
-})();
-
-function vertMillGrantMode(athleteId: number): "complete" | "legacy" | null {
-  if (!Number.isSafeInteger(athleteId) || athleteId <= 0) return null;
-  if (grantMetadata?.athlete_id !== undefined && grantMetadata.athlete_id !== athleteId) return null;
-  if (grantMetadata?.scope !== undefined) {
-    if (typeof grantMetadata.scope !== "string") return null;
-    const scopes = grantMetadata.scope.split(",").map((scope) => scope.trim());
-    if (!scopes.includes("activity:read_all") || !scopes.includes("activity:write")) return null;
-  }
-  if (grantMetadata?.athlete_id === athleteId && grantMetadata.scope !== undefined) return "complete";
-  return process.env.STRAVA_VERTMILL_LEGACY_ATHLETE_ID === String(athleteId) && hasRefreshToken() ? "legacy" : null;
-}
-
-export function hasVertMillGrant(athleteId: number): boolean {
-  return vertMillGrantMode(athleteId) !== null;
-}
-
-export function hasVertMillLegacyGrant(athleteId: number): boolean {
-  return vertMillGrantMode(athleteId) === "legacy";
 }
 
 /** Whether a refresh token is available from the environment or the token file. */
