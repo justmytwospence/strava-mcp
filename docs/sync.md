@@ -74,7 +74,7 @@ Writes (`strava_update_activity`, `strava_create_activity`, `strava_star_segment
 
 ## Webhook
 
-Without a public URL the server learns about new activities by listing every 15 minutes. With `STRAVA_WEBHOOK_URL` set to a public HTTPS URL with a secret path, it registers Strava's push subscription for the application at startup (replacing one that points elsewhere, since an application has only one), validates Strava's challenge, and from then on a created, edited or deleted activity is queued within seconds. The listing then only runs every six hours as a safety net.
+Without a public URL the server learns about new activities by listing every 15 minutes. With `STRAVA_WEBHOOK_URL` set to a public HTTPS URL with a secret path, it registers Strava's push subscription for the application at startup, validates Strava's challenge, and from then on a created, edited or deleted activity is queued within seconds. The listing then only runs every six hours as a safety net.
 
 The callback is authenticated by its path and by the subscription and athlete ids in each event; an event only queues a re-fetch from the API and is never stored as data, so the worst an attacker who guesses the path can do is cause a few extra requests. `strava_sync_status` reports the subscription state and the last event.
 
@@ -127,6 +127,19 @@ The path after the host is yours to choose; make it long and random (`openssl ra
     ```
 
     gives `https://<machine>.<tailnet>.ts.net/webhook/...` a public HTTPS front for that path only. Funnel strips the mount path before proxying, which is why the target repeats `/webhook`: Strava's `/webhook/<secret>` then arrives at the server unchanged. Set `STRAVA_WEBHOOK_URL=https://<machine>.<tailnet>.ts.net/webhook/<secret>` and `MCP_ALLOWED_HOSTS=<machine>.<tailnet>.ts.net`. `/mcp` stays reachable only inside the tailnet (`tailscale serve --bg localhost:8000` publishes it there).
+
+An application has only one subscription. If it already points somewhere else, the server leaves it alone, reports `failed` in `strava_sync_status` and keeps polling every 15 minutes. When the other callback is an old address of your own, delete that subscription and restart:
+
+```sh
+curl -s -G https://www.strava.com/api/v3/push_subscriptions -d client_id=$STRAVA_CLIENT_ID -d client_secret=$STRAVA_CLIENT_SECRET
+curl -s -X DELETE "https://www.strava.com/api/v3/push_subscriptions/<id>?client_id=$STRAVA_CLIENT_ID&client_secret=$STRAVA_CLIENT_SECRET"
+```
+
+### Behind another service
+
+With `STRAVA_WEBHOOK_MODE=receiver` another service holds the subscription and passes events on. The server then never contacts Strava about subscriptions. It accepts a `POST` on the webhook path only with `Authorization: Bearer <STRAVA_WEBHOOK_RELAY_SECRET>`, only for `STRAVA_WEBHOOK_SUBSCRIPTION_ID`, and only for `STRAVA_WEBHOOK_OWNER_ID`, who must also be the athlete already in the mirror; everything else is refused and leaves no trace. A missing setting stops the server at startup instead of falling back to registering. The answer says what happened: `200` queued, `401` wrong bearer, `403` another athlete or subscription, `400` not an event, `503` not queued.
+
+Relayed events can fail, so the 15-minute listing goes on as without a webhook, and `strava_sync_status` shows the state `receiver`. To go back, remove the subscription at the other service first, then set the mode to `managed` and restart.
 
 ## Watching it
 

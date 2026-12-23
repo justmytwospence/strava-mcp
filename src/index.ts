@@ -28,7 +28,7 @@ import { SnapshotPublisher } from "./snapshot.js";
 import { limiter } from "./strava-client.js";
 import { SyncEngine } from "./sync/engine.js";
 import type { Usage } from "./sync/rate-limit.js";
-import { StravaWebhook } from "./webhook.js";
+import { StravaWebhook, webhookConfig } from "./webhook.js";
 
 // `auth` runs the one-time authorization instead of the server (docker compose run ... auth).
 if (process.argv[2] === "auth") {
@@ -115,13 +115,17 @@ const mirror = new Mirror(db, engine);
 setMirror(mirror);
 let closing = false;
 
-// Push subscription: needs the public callback URL (with a secret path) and HTTP transport.
-const webhookUrl = process.env.STRAVA_WEBHOOK_URL ?? "";
-const webhook = webhookUrl
-  ? new StravaWebhook(db, engine, webhookUrl, {
-      clientId: process.env.STRAVA_CLIENT_ID ?? "",
-      clientSecret: process.env.STRAVA_CLIENT_SECRET ?? "",
-    })
+// Push events: needs the public callback URL (with a secret path) and HTTP transport.
+const push = webhookConfig(process.env);
+const webhook = push
+  ? new StravaWebhook(
+      db,
+      engine,
+      push.url,
+      { clientId: process.env.STRAVA_CLIENT_ID ?? "", clientSecret: process.env.STRAVA_CLIENT_SECRET ?? "" },
+      fetch,
+      push.receiver,
+    )
   : null;
 if (webhook) engine.pushStatus = () => webhook.status();
 
@@ -164,6 +168,7 @@ if (transport === "stdio") {
     db,
     snapshot,
     webhook,
+    relaySecret: push?.relaySecret,
     allowedHosts: (process.env.MCP_ALLOWED_HOSTS ?? "")
       .split(",")
       .map((h) => h.trim())

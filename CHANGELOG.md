@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+
+- `STRAVA_WEBHOOK_MODE=receiver`: takes one athlete's events from another service that holds the application's push subscription, with its own bearer.
+
+### Changed
+
+- A push subscription that points at another callback is no longer deleted and replaced; the server reports the conflict and keeps polling.
+
 ### Removed
 
 - The internal VertMill correction job and its configuration; normal Strava sync and uploads are unaffected.

@@ -31,13 +31,66 @@ export interface WebhookEvent {
 export interface WebhookStatus {
   callback_url: string;
   subscription_id: number | null;
-  state: "registering" | "active" | "failed";
+  state: "registering" | "active" | "failed" | "receiver";
   error: string | null;
   last_event_at: string | null;
   events_24h: number;
 }
 
 type Fetch = typeof fetch;
+
+/** Another service holds the application's subscription and passes on one athlete's events. */
+export interface Receiver {
+  ownerId: number;
+  subscriptionId: number;
+}
+
+export interface WebhookConfig {
+  url: string;
+  receiver?: Receiver;
+  /** The bearer the relaying service sends; empty unless this is a receiver. */
+  relaySecret: string;
+}
+
+const positiveId = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+/**
+ * The webhook settings, or null when there is no webhook. A half-configured receiver throws:
+ * falling back to registering would take the subscription from the service that holds it.
+ */
+export function webhookConfig(env: Record<string, string | undefined>): WebhookConfig | null {
+  const url = env.STRAVA_WEBHOOK_URL ?? "";
+  const mode = (env.STRAVA_WEBHOOK_MODE || "managed").toLowerCase();
+  if (mode === "managed") return url ? { url, relaySecret: "" } : null;
+  if (mode !== "receiver") throw new Error('STRAVA_WEBHOOK_MODE must be "managed" or "receiver"');
+  if (!URL.canParse(url) || new URL(url).protocol !== "https:")
+    throw new Error("STRAVA_WEBHOOK_MODE=receiver needs an https STRAVA_WEBHOOK_URL");
+  const id = (name: string) => {
+    const value = /^\d+$/.test(env[name] ?? "") ? Number(env[name]) : 0;
+    if (!positiveId(value)) throw new Error(`STRAVA_WEBHOOK_MODE=receiver needs ${name}, a positive id`);
+    return value;
+  };
+  const receiver = { ownerId: id("STRAVA_WEBHOOK_OWNER_ID"), subscriptionId: id("STRAVA_WEBHOOK_SUBSCRIPTION_ID") };
+  const relaySecret = env.STRAVA_WEBHOOK_RELAY_SECRET ?? "";
+  if (relaySecret.length < 32)
+    throw new Error("STRAVA_WEBHOOK_MODE=receiver needs STRAVA_WEBHOOK_RELAY_SECRET of at least 32 characters");
+  return { url, receiver, relaySecret };
+}
+
+/** The event in a relayed body, or null when anything about it is not as it should be. */
+export function parseEvent(text: string): WebhookEvent | null {
+  let e: WebhookEvent;
+  try {
+    e = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!e || typeof e !== "object") return null;
+  if (e.object_type !== "activity" && e.object_type !== "athlete") return null;
+  if (e.aspect_type !== "create" && e.aspect_type !== "update" && e.aspect_type !== "delete") return null;
+  return [e.object_id, e.owner_id, e.subscription_id, e.event_time].every(positiveId) ? e : null;
+}
 
 export class StravaWebhook {
   readonly path: string;
@@ -53,8 +106,10 @@ export class StravaWebhook {
     readonly callbackUrl: string,
     private readonly credentials: { clientId: string; clientSecret: string },
     private readonly http: Fetch = fetch,
+    readonly receiver?: Receiver,
   ) {
     this.path = new URL(callbackUrl).pathname;
+    if (receiver) this.subscriptionId = receiver.subscriptionId;
   }
 
   /** Strava's subscription validation: echo the challenge if the token is ours. */
@@ -71,6 +126,8 @@ export class StravaWebhook {
       return "ignored: other subscription";
     const athlete = await this.db.one<{ id: number | bigint }>("SELECT id FROM athlete LIMIT 1");
     if (athlete && Number(athlete.id) !== Number(event.owner_id)) return "ignored: other athlete";
+    // A receiver shares its subscription with other people: without a match on both it takes nothing.
+    if (this.receiver && (!athlete || event.owner_id !== this.receiver.ownerId)) return "ignored: other athlete";
     const key = String(event.object_id);
     let outcome: string;
     if (event.object_type === "activity") {
@@ -94,8 +151,16 @@ export class StravaWebhook {
     return outcome;
   }
 
-  /** Make sure Strava's one subscription for this app points at our callback, retrying until it does. */
+  /**
+   * Make sure Strava's one subscription for this app points at our callback, retrying until it does.
+   * A receiver never asks Strava, and keeps polling as if there were no webhook: relayed events
+   * are a shortcut that may fail.
+   */
   start(): void {
+    if (this.receiver) {
+      this.state = "receiver";
+      return;
+    }
     void this.register(0);
   }
 
@@ -147,15 +212,12 @@ export class StravaWebhook {
     const url = `${STRAVA_API_BASE}/push_subscriptions`;
     const auth = new URLSearchParams({ client_id: clientId, client_secret: clientSecret });
     const list = await this.http(`${url}?${auth}`);
-    if (!list.ok) throw new Error(`listing subscriptions: HTTP ${list.status} ${await list.text()}`);
+    if (!list.ok) throw new Error(`listing subscriptions: HTTP ${list.status}`);
     const subs = (await list.json()) as Array<{ id: number; callback_url: string }>;
     const ours = subs.find((s) => s.callback_url === this.callbackUrl);
     if (ours) return ours.id;
-    // An app has at most one subscription: replace one that points elsewhere.
-    for (const s of subs) {
-      const del = await this.http(`${url}/${s.id}?${auth}`, { method: "DELETE" });
-      if (!del.ok && del.status !== 404) throw new Error(`deleting subscription ${s.id}: HTTP ${del.status}`);
-    }
+    // An app has at most one subscription. One that points elsewhere may be another service's: leave it.
+    if (subs.length) throw new Error("the application's subscription points at another callback; see docs/sync.md");
     const form = new URLSearchParams({
       client_id: clientId,
       client_secret: clientSecret,
@@ -164,7 +226,7 @@ export class StravaWebhook {
     });
     // Strava validates the callback (GET with hub.challenge) before answering this POST.
     const created = await this.http(url, { method: "POST", body: form });
-    if (!created.ok) throw new Error(`creating subscription: HTTP ${created.status} ${await created.text()}`);
+    if (!created.ok) throw new Error(`creating subscription: HTTP ${created.status}`);
     return ((await created.json()) as { id: number }).id;
   }
 }

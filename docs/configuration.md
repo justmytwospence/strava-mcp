@@ -38,6 +38,10 @@ Everything is an environment variable. With Compose they come from `.env` (copy 
 | `SNAPSHOT_TOKEN` | unset | Serve the read-only snapshot at `GET /snapshot.duckdb` and the live export at `GET /export/sync` ([Export API](reference/export.md)) to this bearer token. Unset: neither is served over HTTP. The Grafana and notebook profiles read the file from the volume and do not need it. |
 | `STRAVA_SNAPSHOT_DIR` | `snapshot/` next to the mirror | Where the snapshot is published. |
 | `STRAVA_WEBHOOK_URL` | unset | Public HTTPS URL for Strava's push events, with a secret path (`https://strava.example.com/webhook/<random>`). The server registers the subscription itself. Unset: the activity list is polled every 15 minutes. See [How sync works](sync.md#webhook). |
+| `STRAVA_WEBHOOK_MODE` | `managed` | `managed` registers the subscription itself. `receiver` never does: another service holds it and relays events here. See [Behind another service](sync.md#behind-another-service). |
+| `STRAVA_WEBHOOK_OWNER_ID` | unset | Receiver only, required: the one athlete id whose events are accepted. |
+| `STRAVA_WEBHOOK_SUBSCRIPTION_ID` | unset | Receiver only, required: the id of the subscription the other service holds. |
+| `STRAVA_WEBHOOK_RELAY_SECRET` | unset | Receiver only, required: the bearer the other service sends, at least 32 characters (`openssl rand -hex 32`). |
 | `STRAVA_SYNC` | `on` | `off` disables the background sync and the snapshot timer: tools answer from the mirror and fetch what they are asked for. |
 | `STRAVA_ROUTES_INTERVAL_MINUTES` | `60` | How often the route list (and so each route's starred flag, for which Strava sends no event) is refreshed, in minutes; `5` at the lowest. Each refresh costs one or two reads. Lower it when something consumes the starred flag promptly, such as [garmin-mcp's course cleanup](integrations/garmin-mcp.md). |
 | `STRAVA_DB_PATH` | `/data/strava.duckdb` in the image, `./state/strava.duckdb` otherwise | The mirror file. Mount a volume. |

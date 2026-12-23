@@ -15,13 +15,15 @@ import { syncExport } from "./export.js";
 import { ExportAuth } from "./export-auth.js";
 import { SERVER_NAME, VERSION } from "./server.js";
 import type { SnapshotPublisher } from "./snapshot.js";
-import type { StravaWebhook, WebhookEvent } from "./webhook.js";
+import { parseEvent, type StravaWebhook, type WebhookEvent } from "./webhook.js";
 
 export interface HttpOptions {
   handler: McpHttpHandler;
   db: Database;
   snapshot: SnapshotPublisher;
   webhook: StravaWebhook | null;
+  /** The bearer a receiver webhook requires; without one a receiver takes nothing. */
+  relaySecret?: string;
   /**
    * Hostnames clients may use in the Host header, on top of localhost (DNS-rebinding
    * protection). Empty means any host is accepted, which is right when the server is
@@ -47,6 +49,9 @@ export function bearerMatches(token: string, header: string | undefined): boolea
   const given = Buffer.from(header ?? "");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }
+
+/** A Strava event is a few hundred bytes. */
+const MAX_EVENT = 4096;
 
 export function createHttpApp(o: HttpOptions): Hono {
   const app = createMcpHonoApp({
@@ -127,9 +132,27 @@ export function createHttpApp(o: HttpOptions): Hono {
     return c.json(await syncExport(o.db, since));
   });
 
-  // Strava's webhook callback: public, authenticated by its secret path and the
-  // subscription/athlete checks; events only queue re-fetches.
-  if (o.webhook) {
+  // Relayed events: the service holding the subscription answers Strava and sends this
+  // athlete's events here with its own bearer. It hears whether each one was taken.
+  if (o.webhook?.receiver) {
+    const webhook = o.webhook;
+    app.post(webhook.path, async (c) => {
+      if (!o.relaySecret || !bearerMatches(o.relaySecret, c.req.header("authorization")))
+        return c.text("Unauthorized", 401);
+      const text = await c.req.text();
+      const event = Buffer.byteLength(text) <= MAX_EVENT ? parseEvent(text) : null;
+      if (!event) return c.text("bad request", 400);
+      try {
+        const outcome = await webhook.handle(event);
+        return outcome.startsWith("ignored") ? c.text("forbidden", 403) : c.text("ok");
+      } catch {
+        console.error("strava webhook: a relayed event could not be queued");
+        return c.text("try again", 503);
+      }
+    });
+  } else if (o.webhook) {
+    // Strava's webhook callback: public, authenticated by its secret path and the
+    // subscription/athlete checks; events only queue re-fetches.
     const webhook = o.webhook;
     app.get(webhook.path, (c) => {
       const r = webhook.validate(new URL(c.req.url).searchParams);
