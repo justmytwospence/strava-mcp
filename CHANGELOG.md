@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-12-29
+
 ### Added
 
 - `STRAVA_WEBHOOK_MODE=receiver`: takes one athlete's events from another service that holds the application's push subscription, with its own bearer.
@@ -230,7 +232,8 @@ A release for strangers: a self-contained Compose stack, a documentation site, a
 
 - Initial server over the Strava API: activities, athletes, segments, routes with GPX and TCX export, streams, clubs, gear, uploads; resources and prompts.
 
-[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.1...HEAD
+[Unreleased]: https://github.com/justmytwospence/strava-mcp/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.1...v5.0.0
 [4.14.1]: https://github.com/justmytwospence/strava-mcp/compare/v4.14.0...v4.14.1
 [4.14.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.13.0...v4.14.0
 [4.12.0]: https://github.com/justmytwospence/strava-mcp/compare/v4.11.0...v4.12.0
